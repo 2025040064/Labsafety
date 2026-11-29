@@ -1,4 +1,5 @@
-const { request, base, localHeaders, setMode, getMode, isDemo, probe } = require('../../api')
+const { request, base, localHeaders, setMode, probe } = require('../../api')
+const preferences = require('../../preferences')
 const C = require('./config')
 const V = require('./view')
 const Charts = require('./charts')
@@ -12,14 +13,21 @@ const initialConfig = () => JSON.parse(JSON.stringify(C.pageConfig))
 
 Page({
   data: {
-    tabs: C.tabs, tasks: C.tasks, task: 0, runChoices: [], recentRuns: [],
-    dashboard: null, datasets: [], datasetPreview: null, datasetPreviewId: '',
+    tasks: C.tasks, task: 0, runChoices: [], recentRuns: [],
+    layout: 'guided', stage: 'home', group: 0, showHint: false,
+    groups: [
+      { name: '数据检查', note: '导入数据并检查质量', icon: '▦', tasks: [0] },
+      { name: '模型训练', note: '基线训练、工业分类与大模型微调', icon: '⌁', tasks: [1, 3, 5] },
+      { name: '参数优化', note: '参数搜索与自主优化', icon: '◎', tasks: [2, 4] }
+    ],
+    reviewAction: '', reviewRows: [], resultPane: '', resultJobId: '', latestRun: null,
+    datasets: [], datasetPreview: null, datasetPreviewId: '',
     datasetPreviewError: '', industrialAdvanced: false,
     regression: C.regression, industrial: C.industrial, methods: C.methods,
     industrialMethods: C.industrialMethods, models: C.models, decisions: C.decisions,
     scenarios: C.scenarios, chartKinds: C.chartKinds,
     llmModels: C.llmModels, llmKey: '', llmStatus: null, llmEvaluate: true,
-    demoMode: false, connecting: false, modeLabel: '', notice: '',
+    demoMode: false, connecting: false, settingsOpen: false,
     actionText: C.actionText, statusText: C.statusText,
     methodHint: C.methodHints.tpe,
     cfg: initialConfig(),
@@ -28,8 +36,8 @@ Page({
     upload: null, csvInspection: null, csvTarget: '', csvGroup: '', csvFeatures: '',
     error: '', output: '', sections: [], detail: null, isLlmDetail: false,
     resultSummary: [], submittingAction: '', taskFeedback: {},
-    active: null, activeResultId: '', freshId: '', viewingId: '', viewingResource: '',
-    runs: [], allRuns: [], runQuery: '', jobs: [], loops: [],
+    active: null, viewingId: '', viewingResource: '',
+    runs: [], allRuns: [], runQuery: '', jobs: [], loops: [], recordPane: 'runs',
     selected: {}, selectedCount: 0, compare: null,
     trials: { rows: [], total: 0, page: 1, size: 20, pages: 1 },
     trialChecked: {}, trialCheckedCount: 0,
@@ -51,10 +59,54 @@ Page({
     autoScroll: true, logTarget: ''
   },
 
-  onLoad() { this.watchedJobs = {}; this.connect() },
-  onShow() { this.visible = true; this.watch() },
-  onHide() { this.visible = false; clearTimeout(this.timer); this.stopWave() },
-  onUnload() { this.onHide() },
+  onLoad() {
+    this.watchedJobs = {}
+    const saved = preferences.read()
+    this.enginePreference = saved.engine
+    const draft = getApp().workspaceDraft || {}
+    delete getApp().workspaceDraft
+    this.setData({ ...draft, layout: saved.layout, showHint: !saved.seenHint })
+    if (!saved.seenHint) preferences.save({ seenHint: true })
+    this.connect()
+  },
+  onShow() {
+    this.visible = true
+    if (!this.data.settingsOpen) this.applyPreferences()
+  },
+  applyPreferences(patch = {}) {
+    const saved = preferences.read()
+    if (this.data.role && saved.engine === (this.data.demoMode ? 'demo' : 'real')) {
+      this.enginePreference = saved.engine
+    }
+    if (saved.engine !== this.enginePreference) {
+      const draft = {}
+      for (const key of ['task', 'group', 'stage', 'cfg', 'dataset', 'industrialDataset',
+        'method', 'methodHint', 'industrialMethod', 'model', 'decision', 'scenario',
+        'llmModel', 'llmEvaluate', 'manual', 'authorize', 'industrialAdvanced']) draft[key] = this.data[key]
+      if (['review', 'progress'].includes(draft.stage)) draft.stage = 'form'
+      getApp().workspaceDraft = draft
+      if (Object.keys(patch).length) this.setData(patch)
+      wx.redirectTo({
+        url: '/pages/workspace/index',
+        fail: () => {
+          delete getApp().workspaceDraft
+          this.setData({ error: '无法切换运行引擎，请重试。' })
+          this.watch()
+        }
+      })
+      return
+    }
+    if (saved.layout !== this.data.layout) {
+      let stage = this.data.stage
+      if (stage === 'review') stage = 'form'
+      if (stage === 'groups' && saved.layout === 'quick') stage = 'home'
+      Object.assign(patch, { layout: saved.layout, stage, showHint: false })
+    }
+    if (Object.keys(patch).length) this.setData(patch)
+    this.watch()
+  },
+  onHide() { this.visible = false; this.pauseWatch(); this.stopWave() },
+  onUnload() { this.disposed = true; this.onHide() },
   onPullDownRefresh() {
     (this.data.role ? this.refresh() : this.connect()).finally(() => wx.stopPullDownRefresh())
   },
@@ -64,42 +116,79 @@ Page({
     try { return await fn() } catch (error) { this.setData({ error: error.message }) }
   },
 
-  async connect(force) {
+  async connect() {
+    if (this.data.connecting) return
     this.setData({ error: '', connecting: true })
-    let demo
-    if (force === 'demo') demo = true
-    else if (force === 'real') demo = false
-    else demo = !(await probe())
-    setMode(demo ? 'demo' : 'real')
-    // 演示模式下 role 直接置为 admin，让 refresh 正常填充数据
-    const me = demo ? { role: 'admin' } : await request('/api/me').catch(() => ({ role: 'admin' }))
-    this.setData({
-      role: me.role, demoMode: demo, connecting: false,
-      modeLabel: demo ? '演示模式 · 内置真实结果' : '本机引擎在线'
-    })
-    if (demo) {
-      this.setData({ notice: '未检测到本机后端，已自动切换到离线演示模式。所有界面与交互可用，训练为回放预置结果。' })
-      wx.showToast({ title: '演示模式', icon: 'none', duration: 1500 })
+    try {
+      const demo = this.enginePreference === 'demo' ||
+        (this.enginePreference === 'auto' && !(await probe()))
+      if (this.disposed) return
+      setMode(demo ? 'demo' : 'real')
+      const me = demo ? { role: 'admin' } : await request('/api/me')
+      if (this.disposed) return
+      this.setData({ role: me.role, demoMode: demo })
+      await this.refresh()
+      this.watch()
+    } catch (error) {
+      if (!this.disposed) this.setData({ error: '连接失败，请检查本机服务或在设置中选择离线演示。' })
+    } finally {
+      if (!this.disposed) this.setData({ connecting: false })
     }
-    await this.refresh()
-    this.watch()
   },
 
-  // 手动在演示 / 真实模式之间切换
-  switchMode() {
-    if (this.data.submittingAction) return
-    const force = isDemo() ? 'real' : 'demo'
-    this.previewRequest = null
-    this.setData({ notice: '', error: '', taskFeedback: {}, datasetPreviewId: '',
-      datasetPreview: null, datasetPreviewError: '' })
-    this.connect(force)
+  openSettings() {
+    if (this.data.settingsOpen || this.data.submittingAction) return
+    this.pauseWatch()
+    this.setData({ settingsOpen: true })
+  },
+  closeSettings() {
+    if (!this.data.settingsOpen) return
+    const patch = { settingsOpen: false, showHint: false }
+    if (this.allRuns) patch.latestRun = this.allRuns[0] || null
+    this.applyPreferences(patch)
+  },
+
+  goStage(stage) {
+    this.setData({ stage, error: '' }, () => wx.pageScrollTo({ scrollTop: 0, duration: 0 }))
+  },
+  startGuide() {
+    this.setData({ showHint: false })
+    this.goStage('groups')
+  },
+  openGroup(event) {
+    const group = Number(event.currentTarget.dataset.index)
+    this.setData({ group })
+    const tasks = this.data.groups[group].tasks
+    if (tasks.length === 1) this.selectTask(tasks[0])
+    else this.goStage('tasks')
+  },
+  backStage() {
+    const { stage, group, layout, groups } = this.data
+    if (stage === 'review' || stage === 'progress') this.goStage('form')
+    else if (stage === 'form' && groups[group].tasks.length > 1) this.goStage('tasks')
+    else if (layout === 'guided' && ['form', 'tasks'].includes(stage)) this.goStage('groups')
+    else this.goStage('home')
+  },
+  selectPane(event) {
+    const pane = event.currentTarget.dataset.pane
+    this.stopWave()
+    this.waveView = null
+    this.setData({ resultPane: pane === this.data.resultPane ? '' : pane }, () => {
+      if (this.data.resultPane === 'charts') {
+        this.drawChart(); this.drawVisuals(); this.drawLlmLoss(); this.paintWave()
+      }
+      if (this.data.resultPane === 'logs' && this.data.resultJobId) {
+        this.setData({ logJobId: this.data.resultJobId, logQuery: '', logRows: [], logPage: 1 })
+        this.loadEvents(1)
+      }
+    })
   },
 
   switchTab(event) {
     const tab = Number(event.currentTarget.dataset.index)
     const changed = tab !== this.data.tab
-    this.setData({ tab, error: '' }, () => {
-      if (changed) wx.pageScrollTo({ scrollTop: 0, duration: 0 })
+    this.setData({ tab, error: '', ...(tab === 0 ? { stage: 'home' } : {}) }, () => {
+      if (changed || tab === 0) wx.pageScrollTo({ scrollTop: 0, duration: 0 })
       if (this.data.role) this.refresh()
       else this.connect()
       if (tab === 1) { this.drawChart(); this.drawVisuals(); this.drawLlmLoss() }
@@ -108,13 +197,16 @@ Page({
   },
 
   switchTask(event) {
-    const task = Number(event.currentTarget.dataset.index)
-    const patch = { task, error: '' }
+    this.selectTask(Number(event.currentTarget.dataset.index))
+  },
+  selectTask(task) {
+    const patch = { task, stage: 'form', error: '' }
     if (this.data.upload && this.data.upload.key !== this.keyForTask(task)) {
       patch.upload = null
       patch.csvInspection = null
     }
     this.setData(patch, () => {
+      wx.pageScrollTo({ scrollTop: 0, duration: 0 })
       if (task === 5 && !this.data.llmKey && !this.data.llmStatus) this.checkLlm()
     })
   },
@@ -124,15 +216,22 @@ Page({
       if (!this.data.role) return
       const tab = this.data.tab
       if (tab === 0) {
-        const [dashboard, datasets] = await Promise.all([request('/api/dashboard'), request('/api/datasets')])
-        if (this.data.tab === tab) this.setData({ dashboard, datasets })
+        const runs = await request('/api/runs')
+        if (!this.disposed && this.data.tab === tab) {
+          this.allRuns = V.runRows(runs)
+          if (!this.data.settingsOpen) this.setData({ latestRun: this.allRuns[0] || null })
+        }
+      }
+      if (tab === 3) {
+        const datasets = await request('/api/datasets')
+        if (this.data.tab === tab) this.setData({ datasets })
       }
       if (tab === 1 || tab === 2) {
         const runs = await request('/api/runs')
         if (this.data.tab === tab) {
           this.allRuns = V.runRows(runs)
           this.applyRunFilter()
-          if (tab === 1 && !this.data.viewingId && this.data.recentRuns.length && !this.autoOpening) {
+          if (tab === 1 && !this.data.viewingId && !this.data.compare && this.data.recentRuns.length && !this.autoOpening) {
             this.autoOpening = true
             this.openDetail(this.data.recentRuns[0].id)
               .finally(() => { this.autoOpening = false })
@@ -372,12 +471,35 @@ Page({
 
   async submit(event) {
     if (this.data.submittingAction) return
-    const { action, form } = event.currentTarget.dataset
+    const { action, form, confirmReview } = event.currentTarget.dataset
     const feedbackPath = form === undefined ? '' : 'taskFeedback.form' + form
-    this.setData({ submittingAction: action, error: '',
-      ...(feedbackPath ? { [feedbackPath]: { status: 'submitting' } } : {}) })
+    if (feedbackPath) {
+      if (Number(form) !== this.data.task) return
+      if (confirmReview) {
+        if (this.data.stage !== 'review' || action !== this.data.reviewAction) return
+      } else if (this.data.stage !== 'form') return
+    }
     try {
       const params = this.buildParams(action)
+      if (feedbackPath && this.data.layout === 'guided' && this.data.stage === 'form') {
+        const labels = { dataset: '数据集', algorithm: '算法', model: '模型', decision: '阈值策略',
+          seed: '随机种子', estimators: '最大树数', trials: '试验次数', timeout: '时间预算（秒）',
+          baseModel: '基座模型', iterations: '训练轮数', learningRate: '学习率', rank: 'LoRA 秩',
+          maxTokens: '生成长度', evaluate: '训练后采样对比', authorize: '授权训练',
+          scenario: '场景', max_trials: '试验次数', timeout_seconds: '搜索时间（秒）',
+          training_budget_seconds: '训练预算（秒）' }
+        const config = { ...params, ...params.policy }
+        if (action === 'loop_create') config.dataset = 'cnc_milling_2025'
+        if (action === 'llm_train') delete config.dataset
+        const reviewRows = Object.keys(labels).filter(key => config[key] !== undefined)
+          .map(key => V.row(labels[key], config[key]))
+        if (params.upload) reviewRows.push(V.row('导入文件', this.data.upload.label))
+        this.setData({ reviewAction: action, reviewRows, [feedbackPath]: null })
+        this.goStage('review')
+        return
+      }
+      this.setData({ submittingAction: action, error: '',
+        ...(feedbackPath ? { [feedbackPath]: { status: 'submitting' } } : {}) })
       if (['finalize', 'promote', 'rollback', 'decline'].includes(action)) {
         const answer = await new Promise(resolve => wx.showModal({
           title: '确认操作',
@@ -390,8 +512,9 @@ Page({
       const job = await post('/api/jobs', params)
       const tracked = this.watchedJobs || (this.watchedJobs = {})
       tracked[job.id] = true
-      this.setData({ active: { ...job, action }, freshId: '',
-        ...(feedbackPath ? { [feedbackPath]: { id: job.id, status: 'submitted' } } : {}) })
+      this.setData({ active: { ...job, action },
+        ...(feedbackPath ? { stage: 'progress', [feedbackPath]: { id: job.id, status: 'submitted' } } : {}) },
+      () => { if (feedbackPath) wx.pageScrollTo({ scrollTop: 0, duration: 0 }) })
       this.watch()
     } catch (error) {
       this.setData(feedbackPath ? { [feedbackPath]: { status: 'failed', error: error.message } }
@@ -401,27 +524,49 @@ Page({
     }
   },
 
+  resumeRecent() {
+    const { active, taskFeedback, latestRun } = this.data
+    if (!active) return latestRun && this.openDetail(latestRun.id)
+    const entry = Object.entries(taskFeedback).find(([, feedback]) => feedback && feedback.id === active.id)
+    if (entry && !entry[1].resultId) {
+      const task = Number(entry[0].slice(4))
+      const group = this.data.groups.findIndex(item => item.tasks.includes(task))
+      this.setData({ task, group, stage: 'progress' })
+    } else this.openDetail(entry && entry[1].resultId || active.id)
+  },
+
   updateTaskFeedback(job) {
-    const key = Object.keys(this.data.taskFeedback).find(key => this.data.taskFeedback[key].id === job.id)
+    const key = Object.keys(this.data.taskFeedback).find(key => (this.data.taskFeedback[key] || {}).id === job.id)
     if (!key) return false
     const status = job.status
     const resultId = ((job.result || {}).id) || (status === 'completed' ? job.id : '')
     const error = job.error || ''
     const previous = this.data.taskFeedback[key]
     if (previous.status !== status || previous.resultId !== resultId || previous.error !== error) {
-      this.setData({ ['taskFeedback.' + key]: { id: job.id, status, resultId, error } })
+      const metrics = V.resultSummary(job.result || {}).filter(item =>
+        !['状态', '数据集', '模型', '算法'].includes(item.label))
+      this.setData({ ['taskFeedback.' + key]: { id: job.id, status, resultId, error, metrics } })
     }
     return true
   },
 
   cancel() { return this.execute(() => post('/api/jobs/' + this.data.active.id + '/cancel', {})) },
 
+  pauseWatch() {
+    clearTimeout(this.timer)
+    this.pollCycle = null
+  },
+
   watch() {
     clearTimeout(this.timer)
-    if (!this.visible || !this.data.role) return
+    if (!this.visible || !this.data.role || this.data.settingsOpen || this.pollCycle) return
     this.timer = setTimeout(async () => {
+      const cycle = {}
+      this.pollCycle = cycle
+      const isCurrent = () => this.pollCycle === cycle
       try {
         const jobs = await request('/api/jobs')
+        if (!isCurrent()) return
         const running = jobs.filter(job => ['running', 'cancelling'].includes(job.status))
         const tracked = this.watchedJobs || (this.watchedJobs = {})
         const ids = Array.from(new Set(Object.keys(tracked).concat(running.map(job => job.id))))
@@ -432,6 +577,7 @@ Page({
         }
         if (active) {
           const updated = await request('/api/jobs/' + active.id)
+          if (!isCurrent()) return
           const hasFormFeedback = this.updateTaskFeedback(updated)
           if (['running', 'cancelling'].includes(updated.status)) {
             tracked[updated.id] = true
@@ -443,46 +589,54 @@ Page({
             }
           } else {
             delete tracked[updated.id]
-            await this.finishJob(updated, hasFormFeedback)
+            await this.finishJob(updated, hasFormFeedback, isCurrent)
           }
         }
         // A PyTRIO job can now run beside a local experiment: watch both to completion.
         for (const id of ids) {
+          if (!isCurrent()) return
           if (active && id === active.id) continue
           const updated = await request('/api/jobs/' + id)
+          if (!isCurrent()) return
           const hasFormFeedback = this.updateTaskFeedback(updated)
           if (['running', 'cancelling'].includes(updated.status)) { tracked[id] = true; continue }
           delete tracked[id]
           const resultId = (updated.result && updated.result.id) || ''
-          if (resultId) {
-            this.setData({ freshId: resultId })
-            if (!hasFormFeedback && !this.data.viewingId) { await this.refresh(); await this.openDetail(resultId) }
+          if (resultId && !hasFormFeedback && !this.data.viewingId) {
+            await this.refresh()
+            if (isCurrent()) await this.openDetail(resultId, isCurrent)
           }
         }
-      } catch (error) { this.setData({ error: error.message }) }
-      if (this.visible) this.watch()
+      } catch (error) {
+        if (isCurrent()) this.setData({ error: error.message })
+      } finally {
+        if (isCurrent()) {
+          this.pollCycle = null
+          this.watch()
+        }
+      }
     }, 1500)
   },
 
-  async finishJob(updated, hasFormFeedback) {
+  async finishJob(updated, hasFormFeedback, isCurrent) {
     const result = updated.result || {}
     const resultId = result.id || ''
     const patch = {
-      active: { id: updated.id, status: updated.status, action: updated.action, progress: '' },
-      activeResultId: resultId || this.data.activeResultId,
-      freshId: resultId || this.data.freshId
+      active: { id: updated.id, status: updated.status, action: updated.action, progress: '' }
     }
-    if (!hasFormFeedback) patch.error = updated.error || ''
     if (!hasFormFeedback && !resultId && !this.data.viewingId) {
       patch.output = V.pretty(updated.events || result)
       patch.sections = V.dataSections(result)
       if (result.split_counts) patch.visual = V.visuals(null, null, result)
     }
-    await this.refresh()
-    if (!hasFormFeedback && resultId && !this.data.viewingId) await this.openDetail(resultId)
     if (this.data.active && this.data.active.id !== updated.id &&
         ['running', 'cancelling'].includes(this.data.active.status)) delete patch.active
     this.setData(patch)
+    await this.refresh()
+    if (isCurrent() && !hasFormFeedback) {
+      if (resultId && !this.data.viewingId) await this.openDetail(resultId, isCurrent)
+      if (isCurrent() && updated.error) this.setData({ error: updated.error })
+    }
   },
 
   resourceOf(id) {
@@ -500,17 +654,21 @@ Page({
     return V.optimizeSections(detail)
   },
 
-  openDetail(id) {
+  openDetail(id, isCurrent = () => true) {
     return this.execute(async () => {
       const resource = this.resourceOf(id)
       this.stopWave()
       this.waveView = null
       const detail = await request('/api/' + resource + '/' + id)
+      if (this.disposed || this.data.settingsOpen || !isCurrent()) return
+      if (this.data.tab === 0) this.applyRunFilter()
       const series = detail.charts || null
       const params = (series && series.parameters) || []
       const isLlmDetail = String(detail.id || '').startsWith('LLM-')
+      const feedback = Object.values(this.data.taskFeedback).find(item => item && item.resultId === id)
       const patch = {
-        tab: 1, viewingId: id, viewingResource: resource, detail, isLlmDetail,
+        resultJobId: resource === 'jobs' ? id : (detail.job_id || (feedback && feedback.id) || ''),
+        tab: 1, resultPane: '', viewingId: id, viewingResource: resource, detail, isLlmDetail,
         output: V.pretty(detail), sections: this.sectionsFor(detail, resource),
         resultSummary: V.resultSummary(detail),
         chartMeta: series || null,
@@ -537,24 +695,15 @@ Page({
   details(event) { return this.openDetail(event.currentTarget.dataset.id) },
 
   openJobLog(event) {
-    this.setData({ logJobId: event.currentTarget.dataset.id }, () => this.loadEvents(1))
+    this.setData({ logJobId: event.currentTarget.dataset.id, logRows: [], logPage: 1 }, () => {
+      this.loadEvents(1)
+      wx.pageScrollTo({ selector: '#job-events', duration: 180 })
+    })
   },
 
   pickRun(event) {
     const choice = this.data.runChoices[Number(event.detail.value)]
     if (choice) return this.openDetail(choice.value)
-  },
-
-  returnToActive() {
-    if (!this.data.activeResultId) {
-      this.setData({ error: '当前任务还没有产生实验记录' })
-      return
-    }
-    return this.openDetail(this.data.activeResultId)
-  },
-
-  openFresh() {
-    if (this.data.freshId) return this.openDetail(this.data.freshId)
   },
 
   trialFilters() {
@@ -576,6 +725,7 @@ Page({
           page: page || d.trials.page, size: d.trials.size })),
         request('/api/runs/' + id + '/charts?' + buildQuery(filters))
       ])
+      if (this.data.viewingId !== id) return
       const unit = (d.detail || {}).target_unit
       const visual = V.visuals(d.detail, series)
       this.setData({
@@ -664,7 +814,15 @@ Page({
     this.setData({ chartKind: event.currentTarget.dataset.value }, () => this.drawChart())
   },
 
-  gotoRecords() { this.setData({ tab: 2 }, () => this.refresh()) },
+  selectRecordPane(event) {
+    this.setData({ recordPane: event.currentTarget.dataset.pane })
+  },
+  gotoRecords(event) {
+    this.setData({ tab: 2, recordPane: event.currentTarget.dataset.pane || 'runs' }, () => {
+      wx.pageScrollTo({ scrollTop: 0, duration: 0 })
+      this.refresh()
+    })
+  },
 
   gotoWorkspace(event) {
     const id = event.currentTarget.dataset.id
@@ -681,6 +839,7 @@ Page({
       const data = await request('/api/jobs/' + id + '/events?' + buildQuery({
         q: this.data.logQuery, page: page || this.data.logPage, size: this.data.logSize
       }))
+      if (this.data.logJobId !== id) return
       const rows = V.logRows(data.rows)
       this.setData({
         logJobId: id, logRows: rows, logTotal: data.total, logPage: data.page,
@@ -736,13 +895,13 @@ Page({
   },
 
   drawChart() {
-    if (this.data.tab !== 1 || !this.data.chartSeries) return
+    if (this.data.resultPane !== 'charts' || this.data.tab !== 1 || !this.data.chartSeries) return
     Charts.draw(this, 'chart', this.data.chartKind, this.data.chartSeries, this.data.chartParam)
       .catch(error => this.setData({ error: error.message }))
   },
 
   drawLlmLoss() {
-    if (this.data.tab !== 1 || !this.data.isLlmDetail) return
+    if (this.data.resultPane !== 'charts' || this.data.tab !== 1 || !this.data.isLlmDetail) return
     const losses = (this.data.detail && this.data.detail.losses) || []
     if (!losses.length) return
     Charts.drawLoss(this, 'llm-loss', losses)
@@ -751,7 +910,7 @@ Page({
 
   drawVisuals() {
     const visual = this.data.visual
-    if (this.data.tab !== 1 || !this.visible || !visual || !visual.any) return
+    if (this.data.resultPane !== 'charts' || this.data.tab !== 1 || !this.visible || !visual || !visual.any) return
     const jobs = []
     if (visual.ring.segments.length) jobs.push(Charts.drawRing(this, 'ring', visual.ring.segments))
     if (visual.curve.points.length) jobs.push(Charts.drawCurve(this, 'curve', visual.curve.points))
@@ -759,7 +918,7 @@ Page({
   },
 
   async paintWave() {
-    if (this.data.tab !== 1) return
+    if (this.data.tab !== 1 || this.data.resultPane !== 'charts') return
     const wave = this.data.visual.wave
     if (!wave || !wave.points.length) return
     try {
@@ -773,7 +932,7 @@ Page({
 
   waveStart() {
     const wave = this.data.visual.wave
-    if (!wave || !wave.points.length || this.data.tab !== 1) return
+    if (!wave || !wave.points.length || this.data.tab !== 1 || this.data.resultPane !== 'charts') return
     this.stopWave()
     const index = this.data.wave.done ? 0 : this.data.wave.index
     this.setData({ wave: { index, running: true, done: false,

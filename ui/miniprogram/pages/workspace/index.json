@@ -1,1 +1,6 @@
-{"enablePullDownRefresh":true}
+{
+  "enablePullDownRefresh": true,
+  "usingComponents": {
+    "workspace-settings": "/components/workspace-settings/index"
+  }
+}

@@ -80,9 +80,15 @@ function demoRequest(path, options = {}) {
     return Promise.resolve({ id, status: 'cancelled' })
   }
   // 单个 job（含模拟 job）
-  const jobMatch = key.match(/^\/api\/jobs\/([^/]+)$/)
+  const jobMatch = key.match(/^\/api\/jobs\/([^/]+)(\/events)?$/)
   if (jobMatch && method === 'GET') {
     const sim = simulatedJob(jobMatch[1])
+    if (sim && jobMatch[2]) {
+      const match = /[?&]q=([^&]*)/.exec(path)
+      const query = match ? decodeURIComponent(match[1]).toLowerCase() : ''
+      const rows = sim.events.filter(event => JSON.stringify(event).toLowerCase().includes(query))
+      return Promise.resolve({ rows, total: rows.length, page: 1, size: 50 })
+    }
     if (sim) return Promise.resolve(sim)
   }
   // LLM 状态

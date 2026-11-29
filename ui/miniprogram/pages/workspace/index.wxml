@@ -1,84 +1,78 @@
 <template name="taskFeedback">
-  <view wx:if="{{feedback}}" class="task-feedback {{feedback.status === 'failed' ? 'feedback-error' : ''}}">
+  <view wx:if="{{feedback}}" class="task-feedback motion-enter {{feedback.status}}">
     <view class="task-feedback-message">
-      <view>{{labels[feedback.status] || feedback.status}}</view>
+      <view class="task-status">
+        <view class="task-indicator {{feedback.status}}" aria-hidden="true" />
+        <text>{{labels[feedback.status] || feedback.status}}</text>
+      </view>
       <view wx:if="{{feedback.error}}" class="feedback-detail">{{feedback.error}}</view>
+      <view wx:for="{{feedback.metrics}}" wx:key="label" class="feedback-detail">{{item.label}} · {{item.value}} {{item.note}}</view>
     </view>
     <button wx:if="{{feedback.resultId}}" size="mini" class="ghost" data-id="{{feedback.resultId}}" bindtap="details">查看结果</button>
   </view>
 </template>
 
-<view class="tabs">
-  <view wx:for="{{tabs}}" wx:key="*this" class="tab {{tab === index ? 'selected' : ''}}" data-index="{{index}}" bindtap="switchTab">{{item}}</view>
-</view>
-
-<view class="main">
-  <view class="card error" wx:if="{{error}}">{{error}}</view>
-  <view class="card" wx:if="{{!role}}">
-    <view class="title">智维云 · 工业数据分析</view>
-    <view class="hint">{{connecting ? '正在检测本机引擎，若不可用将自动进入演示模式…' : '优先连接本机 Python 服务；不可用时自动切换到内置演示数据，无需任何配置。'}}</view>
-    <button class="primary" bindtap="connect">{{connecting ? '连接中…' : '开始使用'}}</button>
+<view class="main" aria-hidden="{{settingsOpen}}">
+  <view class="page-heading">
+    <view class="page-name">{{tab === 0 ? '工作台' : tab === 1 ? '实验结果' : tab === 2 ? '实验记录' : '数据集'}}</view>
+    <button wx:if="{{tab === 0}}" size="mini" class="settings-link" bindtap="openSettings" hover-start-time="0" disabled="{{!!submittingAction}}">设置</button>
   </view>
-
+  <view wx:if="{{error}}" class="card error motion-enter">{{error}}</view>
+  <view wx:if="{{!role}}" class="card motion-enter">
+    <view class="title">{{connecting ? '正在连接工作区…' : '工作区尚未连接'}}</view>
+    <button wx:if="{{!connecting}}" class="primary" bindtap="connect">重新连接</button>
+  </view>
   <block wx:if="{{role}}">
-    <view class="mode-bar {{demoMode ? 'demo' : 'live'}}">
-      <text class="mode-dot"></text>
-      <text class="mode-text">{{modeLabel}}</text>
-      <button size="mini" class="mode-switch" disabled="{{!!submittingAction}}" bindtap="switchMode">{{demoMode ? '用本机引擎' : '用演示数据'}}</button>
-    </view>
-    <view class="card notice" wx:if="{{notice}}">{{notice}}</view>
-    <view class="card" wx:if="{{active}}">
-      <view class="row">
-        <text>{{actionText[active.action] || active.action}} · {{statusText[active.status] || active.status}}</text>
-        <button wx:if="{{active.status === 'running'}}" size="mini" bindtap="cancel">取消任务</button>
-      </view>
-      <text wx:if="{{active.progress}}" class="code">{{active.progress}}</text>
-    </view>
-    <view class="card" wx:if="{{freshId && freshId !== viewingId}}">
-      <text>本次任务已生成 {{freshId}}</text>
-      <button size="mini" bindtap="openFresh">打开本次结果</button>
-    </view>
-    <view class="card" wx:if="{{activeResultId && viewingId && viewingId !== activeResultId}}">
-      <text>当前查看的是历史记录，不会覆盖新任务配置。</text>
-      <button size="mini" bindtap="returnToActive">返回当前任务</button>
-    </view>
-
-    <!-- 运行：任务类型切换，一次只显示一张表单 -->
     <block wx:if="{{tab === 0}}">
-      <view class="card overview">
-        <view class="brand-sub">工业设备数据分析</view>
-        <view class="brand-name">智维云工作台</view>
-        <view class="hint">使用历史数据训练和评估模型。现场状态以实际监测为准。</view>
-        <view wx:if="{{dashboard}}" class="stat-grid">
-          <view class="stat-card"><view class="stat-value">{{dashboard.datasets_present}}</view><view class="stat-label">数据源</view></view>
-          <view class="stat-card"><view class="stat-value">{{dashboard.completed_tasks}}</view><view class="stat-label">已完成</view></view>
-          <view class="stat-card"><view class="stat-value teal">{{dashboard.running_tasks}}</view><view class="stat-label">运行中</view></view>
+      <block wx:if="{{stage === 'home'}}">
+        <view wx:if="{{layout === 'guided'}}" class="launch-card motion-enter">
+          <view class="launch-title">新建实验</view>
+          <view class="launch-note">选择任务，配置参数，再核对运行。</view>
+          <button class="launch-button" bindtap="startGuide">选择任务　›</button>
         </view>
-        <view wx:else class="hint">正在读取工作区统计…</view>
+        <button wx:if="{{layout === 'guided' && showHint}}" class="first-hint" bindtap="openSettings">熟悉流程？在设置中切换到快捷模式　›</button>
+      </block>
+      <view wx:if="{{stage !== 'home'}}" class="stage-nav">
+        <button class="back-link" disabled="{{!!submittingAction}}" bindtap="backStage">‹ 返回</button>
+        <text wx:if="{{layout === 'guided' && stage !== 'progress'}}">{{stage === 'review' ? '3 / 3　核对并运行' : stage === 'form' ? '2 / 3　配置参数' : '1 / 3　选择任务'}}</text>
+        <text wx:elif="{{stage !== 'progress'}}">{{groups[group].name}}</text>
       </view>
-
-      <view class="card">
-        <view class="title">选择任务</view>
-        <view class="task-grid">
-          <button wx:for="{{tasks}}" wx:key="*this" class="task-option {{task === index ? 'task-selected' : ''}}" aria-pressed="{{task === index}}" data-index="{{index}}" bindtap="switchTask">{{item}}</button>
-        </view>
+      <view wx:if="{{(stage === 'home' && layout === 'quick') || stage === 'groups'}}" class="menu-list motion-enter">
+        <button wx:for="{{groups}}" wx:key="name" data-index="{{index}}" class="menu-entry" bindtap="openGroup">
+          <text class="menu-icon">{{item.icon}}</text>
+          <view class="menu-copy"><view class="menu-name">{{item.name}}</view><view class="menu-note">{{item.note}}</view></view>
+          <text class="chevron">›</text>
+        </button>
       </view>
-
-      <view class="card task-form" wx:if="{{task === 0}}">
+      <view wx:if="{{stage === 'tasks'}}" class="menu-list motion-enter">
+        <button wx:for="{{groups[group].tasks}}" wx:key="*this" data-index="{{item}}" class="menu-entry" bindtap="switchTask">
+          <text class="menu-name grow">{{tasks[item]}}</text><text class="chevron">›</text>
+        </button>
+      </view>
+      <block wx:if="{{stage === 'home' && (active || latestRun)}}">
+        <view class="subtitle">继续上次实验</view>
+        <button class="menu-entry recent-entry" bindtap="resumeRecent">
+          <view class="menu-copy"><view class="menu-name">{{active ? (actionText[active.action] || active.action) : latestRun.caption}}</view>
+            <view class="menu-note">{{active ? (statusText[active.status] || active.status) : latestRun.id}}</view></view>
+          <text class="chevron">›</text>
+        </button>
+      </block>
+      <view class="card task-form motion-enter" wx:if="{{stage === 'form' && task === 0}}">
         <view class="title">数据审计</view>
         <picker range="{{regression}}" value="{{dataset}}" data-key="dataset" bindchange="pick">数据集 · {{regression[dataset]}}</picker>
         <view class="row"><button size="mini" bindtap="uploadFiles">选择导入文件</button>
           <text class="hint">{{upload ? upload.label : '使用工作区默认数据'}}</text>
           <button wx:if="{{upload}}" size="mini" bindtap="clearUpload">清除</button></view>
         <view class="hint">校验结果按概览、固定划分、工况、字段、来源、SHA-256、质量审计和清单分组显示。</view>
+        <view class="engine-note">{{demoMode ? '演示回放' : '本机引擎'}}</view>
         <view class="buttons">
-          <button class="primary" data-action="prepare" data-form="0" disabled="{{!!submittingAction}}" loading="{{submittingAction === 'prepare'}}" bindtap="submit">导入并审计</button>
-          <button data-action="fetch" data-form="0" disabled="{{!!submittingAction}}" loading="{{submittingAction === 'fetch'}}" bindtap="submit">下载公开数据</button>
+          <button class="primary" data-action="prepare" data-form="0" disabled="{{!!submittingAction}}" loading="{{submittingAction === 'prepare'}}" bindtap="submit">{{layout === 'guided' ? '核对审计配置' : '导入并审计'}}</button>
+          <button data-action="fetch" data-form="0" disabled="{{!!submittingAction}}" loading="{{submittingAction === 'fetch'}}" bindtap="submit">{{layout === 'guided' ? '核对下载' : '下载公开数据'}}</button>
         </view>
         <template is="taskFeedback" data="{{feedback: taskFeedback.form0, labels: statusText}}" />
       </view>
 
-      <view class="card task-form" wx:if="{{task === 1}}">
+      <view class="card task-form motion-enter" wx:if="{{stage === 'form' && task === 1}}">
         <view class="title">基线训练</view>
         <picker range="{{regression}}" value="{{dataset}}" data-key="dataset" bindchange="pick">数据集 · {{regression[dataset]}}</picker>
         <view class="row"><text>随机种子</text><input type="number" value="{{cfg.train.seed}}" data-group="train" data-key="seed" bindinput="field" /></view>
@@ -87,11 +81,12 @@
           <text class="hint">{{upload ? upload.label : '使用工作区默认数据'}}</text>
           <button wx:if="{{upload}}" size="mini" bindtap="clearUpload">清除</button></view>
         <view class="hint">桌面默认 300 棵树、种子 42、4 线程；早停与搜索空间由工作区配置决定。</view>
-        <button class="primary" data-action="train" data-form="1" disabled="{{!!submittingAction}}" loading="{{submittingAction === 'train'}}" bindtap="submit">开始训练</button>
+        <view class="engine-note">{{demoMode ? '演示回放' : '本机引擎'}}</view>
+        <button class="primary" data-action="train" data-form="1" disabled="{{!!submittingAction}}" loading="{{submittingAction === 'train'}}" bindtap="submit">{{layout === 'guided' ? '核对配置' : '开始训练'}}</button>
         <template is="taskFeedback" data="{{feedback: taskFeedback.form1, labels: statusText}}" />
       </view>
 
-      <view class="card task-form" wx:if="{{task === 2}}">
+      <view class="card task-form motion-enter" wx:if="{{stage === 'form' && task === 2}}">
         <view class="title">参数搜索</view>
         <picker range="{{regression}}" value="{{dataset}}" data-key="dataset" bindchange="pick">数据集 · {{regression[dataset]}}</picker>
         <picker range="{{methods}}" value="{{method}}" data-key="method" bindchange="pick">方法 · {{methods[method]}}</picker>
@@ -103,11 +98,12 @@
         <view class="row"><button size="mini" bindtap="uploadFiles">选择导入文件</button>
           <text class="hint">{{upload ? upload.label : '使用工作区默认数据'}}</text>
           <button wx:if="{{upload}}" size="mini" bindtap="clearUpload">清除</button></view>
-        <button class="primary" data-action="optimize" data-form="2" disabled="{{!!submittingAction}}" loading="{{submittingAction === 'optimize'}}" bindtap="submit">开始搜索</button>
+        <view class="engine-note">{{demoMode ? '演示回放' : '本机引擎'}}</view>
+        <button class="primary" data-action="optimize" data-form="2" disabled="{{!!submittingAction}}" loading="{{submittingAction === 'optimize'}}" bindtap="submit">{{layout === 'guided' ? '核对配置' : '开始搜索'}}</button>
         <template is="taskFeedback" data="{{feedback: taskFeedback.form2, labels: statusText}}" />
       </view>
 
-      <view class="card task-form" wx:if="{{task === 3}}">
+      <view class="card task-form motion-enter" wx:if="{{stage === 'form' && task === 3}}">
         <view class="section-head">
           <view class="section-ico"><text class="glyph">⌁</text></view>
           <view class="title" style="margin-bottom:0">工业训练 · 分类</view>
@@ -118,7 +114,7 @@
         <button class="advanced-toggle" bindtap="toggleIndustrialAdvanced">
           <text>高级设置</text><text>{{industrialAdvanced ? '收起' : '展开'}}</text>
         </button>
-        <view wx:if="{{industrialAdvanced}}" class="advanced-fields">
+        <view wx:if="{{industrialAdvanced}}" class="advanced-fields motion-enter">
           <picker range="{{decisions}}" value="{{decision}}" data-key="decision" bindchange="pick">阈值策略 · {{decisions[decision]}}</picker>
           <view class="row"><text>随机种子</text><input type="number" value="{{cfg.industrial.seed}}" data-group="industrial" data-key="seed" bindinput="field" /></view>
           <view class="row"><text>最大树数</text><input type="number" value="{{cfg.industrial.estimators}}" data-group="industrial" data-key="estimators" bindinput="field" /></view>
@@ -140,15 +136,16 @@
           <view class="row"><text>特征列名</text><input value="{{csvFeatures}}" data-key="csvFeatures" bindinput="field" placeholder="数值列，逗号分隔" /></view>
           <view class="hint">请核实特征在预测时可获得，不包含标签、未来信息或分组标识。</view>
         </block>
+        <view class="engine-note">{{demoMode ? '演示回放' : '本机引擎'}}</view>
         <view class="buttons">
-          <button data-action="industrial_audit" data-form="3" disabled="{{!!submittingAction}}" loading="{{submittingAction === 'industrial_audit'}}" bindtap="submit">审计</button>
-          <button data-action="industrial_fetch" data-form="3" disabled="{{!!submittingAction}}" loading="{{submittingAction === 'industrial_fetch'}}" bindtap="submit">获取公开数据</button>
-          <button class="primary" data-action="industrial_run" data-form="3" disabled="{{!!submittingAction}}" loading="{{submittingAction === 'industrial_run'}}" bindtap="submit">运行</button>
+          <button data-action="industrial_audit" data-form="3" disabled="{{!!submittingAction}}" loading="{{submittingAction === 'industrial_audit'}}" bindtap="submit">{{layout === 'guided' ? '核对审计配置' : '审计'}}</button>
+          <button data-action="industrial_fetch" data-form="3" disabled="{{!!submittingAction}}" loading="{{submittingAction === 'industrial_fetch'}}" bindtap="submit">{{layout === 'guided' ? '核对下载' : '获取公开数据'}}</button>
+          <button class="primary" data-action="industrial_run" data-form="3" disabled="{{!!submittingAction}}" loading="{{submittingAction === 'industrial_run'}}" bindtap="submit">{{layout === 'guided' ? '核对配置' : '运行'}}</button>
         </view>
         <template is="taskFeedback" data="{{feedback: taskFeedback.form3, labels: statusText}}" />
       </view>
 
-      <view class="card task-form" wx:if="{{task === 4}}">
+      <view class="card task-form motion-enter" wx:if="{{stage === 'form' && task === 4}}">
         <view class="title">自主优化 · 受控离线回放</view>
         <picker range="{{scenarios}}" value="{{scenario}}" data-key="scenario" bindchange="pick">场景 · {{scenarios[scenario]}}</picker>
         <view class="row"><text>试验次数上限</text><input type="number" value="{{cfg.loop.trials}}" data-group="loop" data-key="trials" bindinput="field" /></view>
@@ -160,11 +157,12 @@
         <view class="row"><text>授权当前会话训练和搜索</text><switch checked="{{authorize}}" data-key="authorize" bindchange="toggle" /></view>
         <view class="row"><text>演示重调参（续跑生效）</text><switch checked="{{manual}}" data-key="manual" bindchange="toggle" /></view>
         <view class="hint">固定 seed=42、RAC-HPO、整刀结束才释放寿命标签；门禁未通过不能切换，通过后仍需管理员确认。</view>
-        <button class="primary" data-action="loop_create" data-form="4" disabled="{{!!submittingAction}}" loading="{{submittingAction === 'loop_create'}}" bindtap="submit">{{authorize ? '创建并运行会话' : '仅创建会话'}}</button>
+        <view class="engine-note">{{demoMode ? '演示回放' : '本机引擎'}}</view>
+        <button class="primary" data-action="loop_create" data-form="4" disabled="{{!!submittingAction}}" loading="{{submittingAction === 'loop_create'}}" bindtap="submit">{{layout === 'guided' ? '核对配置' : (authorize ? '创建并运行会话' : '仅创建会话')}}</button>
         <template is="taskFeedback" data="{{feedback: taskFeedback.form4, labels: statusText}}" />
       </view>
 
-      <view class="card task-form" wx:if="{{task === 5}}">
+      <view class="card task-form motion-enter" wx:if="{{stage === 'form' && task === 5}}">
         <view class="section-head">
           <view class="section-ico teal"><text class="glyph">✦</text></view>
           <view class="title" style="margin-bottom:0">大模型训练 · PyTRIO</view>
@@ -182,11 +180,31 @@
         <view class="row"><text>生成长度</text><input type="number" value="{{cfg.llm.maxTokens}}" data-group="llm" data-key="maxTokens" bindinput="field" /></view>
         <view class="row"><text>训练后采样对比</text><switch checked="{{llmEvaluate}}" data-key="llmEvaluate" bindchange="toggle" /></view>
         <view class="hint">使用内置 3 条 SFT 示例（教模型回答 trio 是 AI Infra 产品）；本地组织数据与训练循环，GPU 计算走 PyTRIO 云端，会消耗你的账户配额。</view>
-        <button class="primary" data-action="llm_train" data-form="5" disabled="{{!!submittingAction}}" loading="{{submittingAction === 'llm_train'}}" bindtap="submit">开始大模型训练</button>
+        <view class="engine-note">{{demoMode ? '演示回放' : '本机引擎'}}</view>
+        <button class="primary" data-action="llm_train" data-form="5" disabled="{{!!submittingAction}}" loading="{{submittingAction === 'llm_train'}}" bindtap="submit">{{layout === 'guided' ? '核对配置' : '开始大模型训练'}}</button>
         <template is="taskFeedback" data="{{feedback: taskFeedback.form5, labels: statusText}}" />
       </view>
 
-      <view class="card">
+      <view wx:if="{{stage === 'review'}}" class="card motion-enter">
+        <view class="title">{{actionText[reviewAction] || tasks[task]}}</view>
+        <view wx:for="{{reviewRows}}" wx:key="label" class="kv"><text class="k">{{item.label}}</text><text class="v">{{item.value}}</text></view>
+        <view class="engine-note">{{demoMode ? '演示回放 · 使用预置结果' : '本机引擎'}}</view>
+        <view wx:if="{{reviewAction === 'llm_train' && !demoMode}}" class="hint">GPU 训练使用 PyTRIO 云端计算，将消耗账户配额。</view>
+        <button class="primary" data-action="{{reviewAction}}" data-form="{{task}}" data-confirm-review="1" bindtap="submit" disabled="{{!!submittingAction}}" loading="{{!!submittingAction}}">确认并运行</button>
+        <template is="taskFeedback" data="{{feedback: taskFeedback['form' + task], labels: statusText}}" />
+      </view>
+      <view wx:if="{{stage === 'progress'}}" class="card motion-enter">
+        <view class="title">{{tasks[task]}} · 任务进度</view>
+        <view class="engine-note">{{demoMode ? '演示回放' : '本机引擎'}}</view>
+        <template is="taskFeedback" data="{{feedback: taskFeedback['form' + task], labels: statusText}}" />
+        <block wx:if="{{active && taskFeedback['form' + task].id === active.id}}">
+          <view wx:if="{{active.progress}}" class="code">{{active.progress}}</view>
+          <button wx:if="{{active.status === 'running'}}" size="mini" bindtap="cancel">取消任务</button>
+        </block>
+      </view>
+    </block>
+    <block wx:if="{{tab === 3}}">
+      <view class="card motion-enter">
         <view class="section-head">
           <view class="section-ico"><text class="glyph">▦</text></view>
           <view class="title" style="margin-bottom:0">数据集</view>
@@ -198,7 +216,7 @@
             <text class="badge {{item.available ? 'badge-ready' : 'badge-missing'}}">{{item.available ? '就绪' : '未提供'}}</text>
             <button wx:if="{{item.preview_available}}" size="mini" class="ghost" data-id="{{item.id}}" bindtap="showDataset">{{datasetPreviewId === item.id ? '收起' : '预览'}}</button>
           </view>
-          <view wx:if="{{datasetPreviewId === item.id}}" class="dataset-preview">
+          <view wx:if="{{datasetPreviewId === item.id}}" class="dataset-preview motion-enter">
             <view wx:if="{{datasetPreviewError}}" class="feedback-error">{{datasetPreviewError}}</view>
             <block wx:elif="{{datasetPreview}}">
               <view class="subtitle">原始文件前 5 行</view>
@@ -208,20 +226,15 @@
               </scroll-view>
               <view class="hint">{{datasetPreview.note}}</view>
             </block>
-            <view wx:else class="hint">正在读取预览…</view>
+            <view wx:else class="hint preview-loading"><view class="preview-spinner" aria-hidden="true" />正在读取预览…</view>
           </view>
         </block>
       </view>
 
-      <view class="card" wx:if="{{dashboard.recent_tasks.length}}">
-        <view class="title">最近任务</view>
-        <view wx:for="{{dashboard.recent_tasks}}" wx:key="id" class="hint">{{actionText[item.action] || item.action}} · {{statusText[item.status] || item.status}} · {{item.id}}</view>
-      </view>
     </block>
-
     <!-- 结果：图表、试验、比较、可视化与详情 -->
     <block wx:if="{{tab === 1}}">
-      <view class="card">
+      <view class="card motion-enter">
         <view class="section-head">
           <view class="section-ico teal"><text class="glyph">◎</text></view>
           <view class="title" style="margin-bottom:0">当前实验</view>
@@ -235,8 +248,24 @@
         </view>
       </view>
 
+      <view wx:if="{{viewingId}}" class="result-menu">
+        <button wx:if="{{chartSeries || isLlmDetail || visual.any}}" data-pane="charts" bindtap="selectPane" class="{{resultPane === 'charts' ? 'selected' : ''}}">图表</button>
+        <button wx:if="{{visual.process.stages.length}}" data-pane="process" bindtap="selectPane" class="{{resultPane === 'process' ? 'selected' : ''}}">数据处理</button>
+        <button data-pane="detail" bindtap="selectPane" class="{{resultPane === 'detail' ? 'selected' : ''}}">实验详情</button>
+        <button data-pane="logs" bindtap="selectPane" class="{{resultPane === 'logs' ? 'selected' : ''}}">运行日志</button>
+      </view>
+      <view wx:if="{{resultPane === 'logs'}}" class="card motion-enter">
+        <view class="title">运行日志</view>
+        <block wx:if="{{resultJobId}}">
+          <view class="hint">{{resultJobId}}</view>
+          <view wx:for="{{logRows}}" wx:key="id" class="item">{{item.time}} · {{item.type}}<view class="hint">{{item.message || item.detail}}</view></view>
+          <view wx:if="{{!logRows.length}}" class="hint">暂无事件记录</view>
+          <view class="row"><button size="mini" data-delta="-1" bindtap="logPage">上一页</button><text>第 {{logPage}} 页</text><button size="mini" data-delta="1" bindtap="logPage">下一页</button></view>
+        </block>
+        <block wx:else><view class="hint">这条实验记录未关联任务日志。</view><button size="mini" data-pane="jobs" bindtap="gotoRecords">查看历史任务日志</button></block>
+      </view>
       <!-- 数据处理流程：阶段图标 + 真实数据图表 -->
-      <view class="card" wx:if="{{visual.process.stages.length}}">
+      <view class="card motion-enter" wx:if="{{resultPane === 'process' && visual.process.stages.length}}">
         <view class="title">数据处理流程 · {{viewingId || '当前数据'}}</view>
         <view class="stage-row" wx:for="{{visual.process.stages}}" wx:key="key">
           <view class="stage-rail">
@@ -281,24 +310,24 @@
         <view class="hint">{{visual.process.note}}</view>
       </view>
 
-      <view class="card" wx:if="{{!viewingId}}">
+      <view class="card" wx:if="{{!viewingId && !compare}}">
         <view class="title">还没有打开实验</view>
-        <view class="hint">图表、实时波形和可视化只画真实数据，先点下面一条实验，或回「运行」跑一次任务。</view>
-        <view class="item row" wx:for="{{recentRuns}}" wx:key="id" data-id="{{item.id}}" bindtap="details">
+        <view class="hint">选择一条实验查看结果。</view>
+        <view class="item row" wx:for="{{recentRuns}}" wx:key="id" data-id="{{item.id}}" bindtap="details" hover-class="touch-pressed">
           <view class="grow"><text>{{item.id}}</text><view class="hint">{{item.caption}} · {{item.value}} {{item.unit}}</view></view>
         </view>
-        <view class="hint" wx:if="{{!recentRuns.length}}">暂无实验记录，先到「运行」页跑一次。</view>
+        <view class="hint" wx:if="{{!recentRuns.length}}">暂无实验记录。可以到工作台新建实验。</view>
         <button size="mini" bindtap="gotoRecords">去记录页看全部</button>
       </view>
 
-      <view class="card" wx:if="{{isLlmDetail}}">
+      <view class="card" wx:if="{{resultPane === 'charts' && isLlmDetail}}">
         <view class="title">Loss 曲线 · {{viewingId}}</view>
         <canvas wx:if="{{detail.losses.length}}" type="2d" id="llm-loss" class="chart"></canvas>
         <view class="hint" wx:if="{{!detail.losses.length}}">该任务没有 loss 记录</view>
         <view class="hint">每轮真实加权交叉熵；曲线越低表示拟合越好。</view>
       </view>
 
-      <view class="card" wx:if="{{chartSeries}}">
+      <view class="card" wx:if="{{resultPane === 'charts' && chartSeries}}">
         <view class="title">图表 · {{viewingId || '尚未选择实验'}}</view>
         <scroll-view scroll-x><view class="row">
           <button wx:for="{{chartKinds}}" wx:key="key" size="mini" class="{{chartKind === item.key ? 'primary' : ''}}" data-value="{{item.key}}" bindtap="setChartKind">{{item.label}}</button>
@@ -311,7 +340,7 @@
         </view>
       </view>
 
-      <view class="card" wx:if="{{chartSeries}}">
+      <view class="card" wx:if="{{resultPane === 'charts' && chartSeries}}">
         <view class="title">试验列表 · {{viewingId}}</view>
         <input placeholder="搜索序号 / 状态 / 参数" value="{{trialQuery}}" data-key="trialQuery" bindinput="field" />
         <picker range="{{statusChoices}}" range-key="label" data-key="trialStatus" data-source="statusChoices" bindchange="pickText">状态筛选 · {{trialStatus || '全部状态'}}</picker>
@@ -339,13 +368,7 @@
         <button bindtap="compareTrials">比较勾选的 {{trialCheckedCount}} 条试验</button>
       </view>
 
-      <view class="card">
-        <view class="title">并排比较</view>
-        <view class="hint">在「记录」页勾选 2 至 8 条；数据、版本与划分证据不足时只并排展示，不生成排名。</view>
-        <button class="primary" bindtap="compareRuns" disabled="{{selectedCount < 2 || selectedCount > 8}}">并排比较 {{selectedCount}} 条实验</button>
-      </view>
-
-      <view id="experiment-comparison" class="card" wx:if="{{compare}}">
+      <view id="experiment-comparison" class="card motion-enter" wx:if="{{compare}}">
         <view class="title">并排对比</view>
         <view class="hint">{{compare.note}}</view>
         <block wx:if="{{compareBars.rows.length}}">
@@ -376,7 +399,7 @@
       </view>
 
       <!-- 实时波形：逐点回放真实序列，可暂停与重播 -->
-      <view class="card" wx:if="{{visual.wave.points.length}}">
+      <view class="card" wx:if="{{resultPane === 'charts' && visual.wave.points.length}}">
         <view class="row">
           <text class="title">实时波形 · {{visual.wave.title}}</text>
           <text class="chip {{wave.running ? 'chip-live' : ''}}">{{wave.running ? '回放中' : (wave.done ? '回放结束' : '已暂停')}}</text>
@@ -400,7 +423,7 @@
       </view>
 
       <!-- 结果可视化：只渲染真实存在的字段，缺失处不绘制 -->
-      <view class="card" id="visuals" wx:if="{{visual.any}}">
+      <view class="card" id="visuals" wx:if="{{resultPane === 'charts' && visual.any}}">
         <view class="title">数据可视化 · {{viewingId || '当前结果'}}</view>
 
         <view class="kpi-row" wx:if="{{visual.kpi.length}}">
@@ -448,7 +471,7 @@
       </view>
 
       <!-- 结构化详情与原始输出 -->
-      <view class="card" id="result" wx:if="{{output || sections.length || compare}}">
+      <view class="card motion-enter" id="result" wx:if="{{resultPane === 'detail' && (output || sections.length || compare)}}">
         <view class="title">{{viewingId || '结果与日志'}}</view>
         <view class="buttons" wx:if="{{detail}}">
           <button size="mini" bindtap="exportRun">导出 ZIP</button>
@@ -473,7 +496,12 @@
 
     <!-- 记录：历史、任务日志、事件与会话 -->
     <block wx:if="{{tab === 2}}">
-      <view class="card">
+      <view class="result-menu">
+        <button data-pane="runs" bindtap="selectRecordPane" class="{{recordPane === 'runs' ? 'selected' : ''}}">历史实验</button>
+        <button data-pane="jobs" bindtap="selectRecordPane" class="{{recordPane === 'jobs' ? 'selected' : ''}}">任务日志</button>
+        <button data-pane="loops" bindtap="selectRecordPane" class="{{recordPane === 'loops' ? 'selected' : ''}}">闭环会话</button>
+      </view>
+      <view class="card motion-enter" wx:if="{{recordPane === 'runs'}}">
         <view class="section-head">
           <view class="section-ico"><text class="glyph">▤</text></view>
           <view class="title" style="margin-bottom:0;flex:1">历史实验</view>
@@ -492,7 +520,7 @@
         <checkbox-group bindchange="selectRun">
           <view wx:for="{{runs}}" wx:key="id" class="item row">
             <label><checkbox value="{{item.id}}" checked="{{selected[item.id]}}" /></label>
-            <view class="grow" data-id="{{item.id}}" bindtap="details">
+            <view class="grow" data-id="{{item.id}}" bindtap="details" hover-class="touch-pressed">
               <text>{{item.id}}</text>
               <view class="hint">{{item.caption}} · {{item.value}} {{item.unit}}</view>
             </view>
@@ -501,14 +529,14 @@
         </checkbox-group>
       </view>
 
-      <view class="card">
+      <view class="card motion-enter" wx:if="{{recordPane === 'jobs'}}">
         <view class="title">任务日志</view>
         <button size="mini" bindtap="refresh">刷新任务</button>
-        <view wx:for="{{jobs}}" wx:key="id" class="item" data-id="{{item.id}}" bindtap="openJobLog">{{item.caption}}<view class="hint">{{item.id}}</view></view>
+        <view wx:for="{{jobs}}" wx:key="id" class="item" data-id="{{item.id}}" bindtap="openJobLog" hover-class="touch-pressed">{{item.caption}}<view class="hint">{{item.id}}</view></view>
         <view class="hint" wx:if="{{!jobs.length}}">暂无任务</view>
       </view>
 
-      <view class="card" wx:if="{{logJobId}}">
+      <view class="card motion-enter" wx:if="{{recordPane === 'jobs' && logJobId}}" id="job-events">
         <view class="title">持久事件 · {{logJobId}}</view>
         <input placeholder="搜索事件内容" value="{{logQuery}}" data-key="logQuery" bindinput="field" />
         <view class="row"><text>匹配 {{logTotal}} 条 · 第 {{logPage}} 页</text>
@@ -527,11 +555,19 @@
         </view>
       </view>
 
-      <view class="card">
+      <view class="card motion-enter" wx:if="{{recordPane === 'loops'}}">
         <view class="title">闭环会话</view>
-        <view wx:for="{{loops}}" wx:key="id" class="item" data-id="{{item.id}}" bindtap="details">{{item.caption}}<view class="hint">{{item.id}}</view></view>
+        <view wx:for="{{loops}}" wx:key="id" class="item" data-id="{{item.id}}" bindtap="details" hover-class="touch-pressed">{{item.caption}}<view class="hint">{{item.id}}</view></view>
         <view class="hint" wx:if="{{!loops.length}}">暂无会话</view>
       </view>
     </block>
   </block>
 </view>
+
+<view class="bottom-nav" aria-hidden="{{settingsOpen}}">
+  <button class="{{tab === 0 ? 'current' : ''}}" data-index="0" bindtap="switchTab">工作台</button>
+  <button class="{{tab === 1 || tab === 2 ? 'current' : ''}}" data-index="2" bindtap="switchTab">实验记录</button>
+  <button class="{{tab === 3 ? 'current' : ''}}" data-index="3" bindtap="switchTab">数据集</button>
+</view>
+
+<workspace-settings open="{{settingsOpen}}" bind:close="closeSettings" />

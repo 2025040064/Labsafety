@@ -1,5 +1,4 @@
 // Page-local defaults copied from the desktop controls and configs/default.yaml.
-const tabs = ['运行', '结果', '记录']
 const tasks = ['数据审计', '基线训练', '参数搜索', '工业训练', '自主优化', '大模型训练']
 const regression = ['steel_energy', 'cnc_milling_2025']
 const industrial = ['ai4i_2020', 'secom', 'paderborn', 'xjtu_sy', 'lenovo', 'pneumatic_pressure', 'user_csv']
@@ -65,6 +64,6 @@ const chartKinds = [
 ]
 
 module.exports = {
-  tabs, tasks, regression, industrial, methods, industrialMethods, models, decisions, scenarios,
+  tasks, regression, industrial, methods, industrialMethods, models, decisions, scenarios,
   pageConfig, llmModels, llmExamples, limits, methodHints, statusText, actionText, chartKinds
 }

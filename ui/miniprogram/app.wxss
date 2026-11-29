@@ -10,6 +10,21 @@ button {
   border-radius: 12rpx;
   margin: 0;
   line-height: 1.6;
+  transition: transform 110ms ease-out, opacity 110ms ease-out, background-color 140ms ease-out, color 140ms ease-out;
 }
 button::after { border: 0; }
+button.button-hover { opacity: .8; transform: scale(.98); }
 view, text, input, picker { box-sizing: border-box; }
+
+.motion-enter { animation: content-in 150ms ease-out; }
+.touch-pressed { background: #eef0ff; border-radius: 8rpx; }
+@keyframes content-in {
+  from { opacity: .82; transform: translateY(8rpx); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .motion-enter { animation: none; }
+  button { transition: none; }
+  button.button-hover { transform: none; }
+}
