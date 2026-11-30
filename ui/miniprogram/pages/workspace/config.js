@@ -1,5 +1,4 @@
 // Page-local defaults copied from the desktop controls and configs/default.yaml.
-const tabs = ['运行', '结果', '记录']
 const tasks = ['数据审计', '基线训练', '参数搜索', '工业训练', '自主优化', '大模型训练']
 const regression = ['steel_energy', 'cnc_milling_2025']
 const industrial = ['ai4i_2020', 'secom', 'paderborn', 'xjtu_sy', 'lenovo', 'pneumatic_pressure', 'user_csv']
@@ -42,6 +41,7 @@ const methodHints = {
 }
 
 const statusText = {
+  submitting: '正在提交…', submitted: '已提交，等待状态更新', cancelling: '正在取消',
   completed: '完成', running: '运行中', starting: '启动中', failed: '失败',
   cancelled: '已取消', interrupted: '已中断', data_review: '待数据复核',
   budget_exhausted: '预算耗尽', pruned: '已剪枝', unknown: '未知'
@@ -64,6 +64,6 @@ const chartKinds = [
 ]
 
 module.exports = {
-  tabs, tasks, regression, industrial, methods, industrialMethods, models, decisions, scenarios,
+  tasks, regression, industrial, methods, industrialMethods, models, decisions, scenarios,
   pageConfig, llmModels, llmExamples, limits, methodHints, statusText, actionText, chartKinds
 }

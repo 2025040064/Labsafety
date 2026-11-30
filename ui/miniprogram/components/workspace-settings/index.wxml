@@ -1,0 +1,27 @@
+<view class="settings-layer {{open ? 'is-open' : ''}}" aria-hidden="{{!open}}">
+  <view class="settings-backdrop" bindtap="close" catchtouchmove="ignoreBackdropScroll" />
+  <view class="settings-sheet" aria-role="dialog" aria-label="设置">
+    <view class="settings-header">
+      <view class="settings-title">设置</view>
+      <button size="mini" class="done" bindtap="close">完成</button>
+    </view>
+    <scroll-view class="settings-content" scroll-y>
+      <view class="heading">操作模式</view>
+      <view class="group">
+        <button wx:for="{{layouts}}" wx:key="id" data-id="{{item.id}}" bindtap="selectLayout" class="option {{layout === item.id ? 'is-selected' : ''}}" aria-pressed="{{layout === item.id}}">
+          <view class="copy"><view>{{item.name}}</view><view class="note">{{item.note}}</view></view>
+          <text class="radio">✓</text>
+        </button>
+      </view>
+      <view class="heading">运行引擎</view>
+      <view class="group">
+        <button wx:for="{{engines}}" wx:key="id" data-id="{{item.id}}" disabled="{{checking}}" bindtap="selectEngine" class="option {{engine === item.id ? 'is-selected' : ''}}" aria-pressed="{{engine === item.id}}">
+          <view class="copy"><view>{{item.name}}</view><view class="note">{{item.note}}</view></view>
+          <text class="radio">✓</text>
+        </button>
+      </view>
+      <view wx:if="{{checking}}" class="note engine-feedback">正在连接本机引擎…</view>
+      <view wx:if="{{error}}" class="error engine-feedback">{{error}}</view>
+    </scroll-view>
+  </view>
+</view>
